@@ -26,12 +26,43 @@ export type FileContent = {
   writable?: boolean;
 };
 
+export type SearchMatch = {
+  path: string;
+  line: number;
+  column?: number;
+  text: string;
+};
+
+export type SearchResult = {
+  path: string;
+  query: string;
+  matches: SearchMatch[];
+  truncated: boolean;
+};
+
 function fileQuery(serverId: string, extra: Record<string, string>) {
   return new URLSearchParams({ serverId, ...extra }).toString();
 }
 
 export function listFiles(serverId: string, path: string) {
   return apiRequest<FileList>(`/api/files?${fileQuery(serverId, { path })}`);
+}
+
+export function searchFiles(
+  serverId: string,
+  path: string,
+  query: string,
+  options?: { limit?: number; caseSensitive?: boolean; signal?: AbortSignal },
+): Promise<SearchResult> {
+  const params: Record<string, string> = { path, q: query };
+  if (options?.limit !== undefined) params.limit = String(options.limit);
+  if (options?.caseSensitive !== undefined) {
+    params.caseSensitive = options.caseSensitive ? "true" : "false";
+  }
+  return apiRequest<SearchResult>(`/api/files/search?${fileQuery(serverId, params)}`, {
+    signal: options?.signal,
+    timeoutMs: 20_000,
+  });
 }
 
 export function readFile(serverId: string, path: string) {

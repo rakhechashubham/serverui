@@ -3,20 +3,24 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDownToLine,
+  ArrowUpDown,
   ArrowUpFromLine,
   ChevronLeft,
   ChevronRight,
+  Columns3,
   Ellipsis,
   FolderPlus,
   LayoutGrid,
+  LayoutList,
   List,
   Search,
   Trash2,
 } from "lucide-react";
 import { MenuList, type MenuEntry } from "@/src/components/apps/files/FileContextMenu";
 import { PageLayer, useTitlebarProps } from "@/src/components/window/window-chrome";
+import type { SortDirection, SortField } from "@/src/lib/files/entry-engine";
 
-export type FilesView = "icons" | "list";
+export type FilesView = "icons" | "list" | "columns" | "compact";
 
 /** Small text buttons in the Files sheets, banners and download panel. */
 export const toolbarClass =
@@ -32,6 +36,9 @@ export function FileToolbar({
   onForward,
   view,
   onViewChange,
+  sortBy = "name",
+  sortDir = "asc",
+  onSortChange,
   selectedCount,
   query,
   onQueryChange,
@@ -55,6 +62,9 @@ export function FileToolbar({
   onForward: () => void;
   view: FilesView;
   onViewChange: (view: FilesView) => void;
+  sortBy?: SortField;
+  sortDir?: SortDirection;
+  onSortChange?: (field: SortField, dir: SortDirection) => void;
   selectedCount: number;
   query: string;
   onQueryChange: (value: string) => void;
@@ -127,8 +137,25 @@ export function FileToolbar({
         >
           <List aria-hidden className="size-[14px]" />
         </SegmentButton>
+        <SegmentButton
+          label="Column view"
+          active={view === "columns"}
+          onClick={() => onViewChange("columns")}
+        >
+          <Columns3 aria-hidden className="size-[14px]" />
+        </SegmentButton>
+        <SegmentButton
+          label="Compact view"
+          active={view === "compact"}
+          onClick={() => onViewChange("compact")}
+        >
+          <LayoutList aria-hidden className="size-[14px]" />
+        </SegmentButton>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
+        {onSortChange ? (
+          <SortMenu sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
+        ) : null}
         <ToolbarIconButton label="Upload" onClick={onUploadClick}>
           <ArrowUpFromLine aria-hidden className="size-[14px]" />
         </ToolbarIconButton>
@@ -239,6 +266,79 @@ function SegmentButton({
         {children}
       </button>
     </WithTooltip>
+  );
+}
+
+function SortMenu({
+  sortBy,
+  sortDir,
+  onSortChange,
+}: {
+  sortBy: SortField;
+  sortDir: SortDirection;
+  onSortChange: (field: SortField, dir: SortDirection) => void;
+}) {
+  const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
+  const buttonRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!anchor) return;
+    function onPointerDown(event: PointerEvent) {
+      const target = event.target as Node;
+      if (!buttonRef.current?.contains(target) && !menuRef.current?.contains(target)) {
+        setAnchor(null);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setAnchor(null);
+      }
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [anchor]);
+
+  function toggle() {
+    const rect = buttonRef.current?.getBoundingClientRect();
+    setAnchor(
+      anchor || !rect ? null : { top: rect.bottom + 6, right: window.innerWidth - rect.right },
+    );
+  }
+
+  function pick(field: SortField) {
+    const nextDir: SortDirection = sortBy === field && sortDir === "asc" ? "desc" : "asc";
+    onSortChange(field, nextDir);
+  }
+
+  const label = (field: SortField, text: string) =>
+    sortBy === field ? `${text} ${sortDir === "asc" ? "↑" : "↓"}` : text;
+
+  const actions: MenuEntry[] = [
+    { label: label("name", "Name"), run: () => pick("name") },
+    { label: label("modified", "Date Modified"), run: () => pick("modified") },
+    { label: label("size", "Size"), run: () => pick("size") },
+    { label: label("kind", "Kind"), run: () => pick("kind") },
+  ];
+
+  return (
+    <div ref={buttonRef}>
+      <ToolbarIconButton label="Sort by" tooltip={!anchor} onClick={toggle}>
+        <ArrowUpDown aria-hidden className="size-[14px]" />
+      </ToolbarIconButton>
+      {anchor ? (
+        <PageLayer>
+          <div ref={menuRef} className="fixed z-[80]" style={anchor}>
+            <MenuList label="Sort by" actions={actions} onClose={() => setAnchor(null)} />
+          </div>
+        </PageLayer>
+      ) : null}
+    </div>
   );
 }
 

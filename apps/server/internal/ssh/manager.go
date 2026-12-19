@@ -14,6 +14,9 @@ import (
 // streamStderrLimit caps how much stderr Stream keeps for error reporting.
 const streamStderrLimit = 8 << 10
 
+// streamMaxLineBytes caps how many bytes per stdout line Stream retains.
+const streamMaxLineBytes = 1 << 20
+
 type Status string
 
 const (
@@ -190,11 +193,7 @@ func (m *Manager) Stream(ctx context.Context, command string, onLine func(string
 	})
 	defer stop()
 
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	for scanner.Scan() {
-		onLine(scanner.Text())
-	}
+	ReadBoundedLines(stdout, streamMaxLineBytes, onLine)
 	// Keep draining so an oversized line cannot block the remote command.
 	_, _ = io.Copy(io.Discard, stdout)
 
@@ -203,6 +202,69 @@ func (m *Manager) Stream(ctx context.Context, command string, onLine func(string
 		return stderr.Bytes(), ctxErr
 	}
 	return stderr.Bytes(), err
+}
+
+// ReadBoundedLines reads newline-delimited lines from r, retaining up to
+// maxLineBytes per line and discarding any remainder up to the next '\n' so
+// oversized lines never abort subsequent lines.
+func ReadBoundedLines(r io.Reader, maxLineBytes int, onLine func(string)) {
+	if maxLineBytes <= 0 {
+		maxLineBytes = streamMaxLineBytes
+	}
+	bufSize := 64 << 10
+	if maxLineBytes < bufSize {
+		bufSize = maxLineBytes
+	}
+	if bufSize < 16 {
+		bufSize = 16
+	}
+	reader := bufio.NewReaderSize(r, bufSize)
+	var line []byte
+	discarding := false
+
+	for {
+		frag, err := reader.ReadSlice('\n')
+		if !discarding && len(frag) > 0 {
+			remain := maxLineBytes - len(line)
+			if remain > 0 {
+				if len(frag) <= remain {
+					line = append(line, frag...)
+				} else {
+					line = append(line, frag[:remain]...)
+					discarding = true
+				}
+			} else {
+				discarding = true
+			}
+		}
+
+		if err == bufio.ErrBufferFull {
+			if len(line) >= maxLineBytes {
+				discarding = true
+			}
+			continue
+		}
+
+		if len(line) > 0 {
+			onLine(string(dropLineEnding(line)))
+			line = line[:0]
+		}
+		discarding = false
+
+		if err != nil {
+			break
+		}
+	}
+}
+
+func dropLineEnding(line []byte) []byte {
+	if len(line) > 0 && line[len(line)-1] == '\n' {
+		line = line[:len(line)-1]
+	}
+	if len(line) > 0 && line[len(line)-1] == '\r' {
+		line = line[:len(line)-1]
+	}
+	return line
 }
 
 // newSession opens a session on the pooled client, dropping the client if it

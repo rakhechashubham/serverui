@@ -1092,6 +1092,80 @@ body {
     transition-duration: 0ms !important;
     animation-duration: 0ms !important;
   }
+
+  /* Honor explicit opt-in editor animation settings even when OS reduced-motion is enabled. */
+  .sui-editor-surface[data-editor-anim="on"] .cm-cursorLayer {
+    animation-duration: 1200ms !important;
+  }
+
+  .sui-editor-surface[data-editor-anim="on"] .sui-typed-char {
+    animation-duration: var(--editor-anim-duration, 160ms) !important;
+  }
+
+  .sui-editor-surface[data-editor-anim="on"] .cm-activeLine,
+  .sui-editor-surface[data-editor-anim="on"] .cm-activeLineGutter,
+  .sui-editor-surface[data-editor-anim="on"] .cm-panel,
+  .sui-editor-surface[data-editor-anim="on"] button {
+    transition-duration: var(--editor-anim-fast, 110ms) !important;
+  }
+}
+
+/* Smooth Word-style typed character entrance, gliding caret, and editor animations */
+.sui-smooth-caret {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 4;
+  transform-origin: center center;
+  will-change: transform, opacity, width;
+  transition: none !important;
+  box-shadow: 0 0 7px color-mix(in srgb, currentColor 42%, transparent);
+}
+
+@keyframes sui-typed-in {
+  0% {
+    opacity: 0.06;
+    transform: translate3d(-2px, 1.5px, 0) scale(0.88);
+    filter: blur(0.8px);
+  }
+  55% {
+    opacity: 0.94;
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+.sui-editor-surface[data-editor-anim="on"] .sui-typed-char {
+  display: inline-block;
+  transform-origin: left bottom;
+  will-change: transform, opacity;
+  transition: none !important;
+  animation: sui-typed-in var(--editor-anim-duration, 160ms) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sui-editor-surface[data-editor-anim="on"] .cm-activeLine,
+.sui-editor-surface[data-editor-anim="on"] .cm-activeLineGutter {
+  transition: background-color var(--editor-anim-fast, 110ms) ease-out;
+}
+
+.sui-editor-surface[data-editor-anim="on"] .cm-panel {
+  animation: pane-in var(--editor-anim-duration, 160ms) cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.sui-editor-surface[data-editor-anim="off"] .cm-cursorLayer,
+.sui-editor-surface[data-editor-anim="off"] .cm-panel,
+.sui-editor-surface[data-editor-anim="off"] .cm-activeLine,
+.sui-editor-surface[data-editor-anim="off"] .cm-activeLineGutter,
+.sui-editor-surface[data-editor-anim="off"] .sui-typed-char {
+  animation: none !important;
+  transition: none !important;
 }
 
 /* Theme toggle specific transitions */

@@ -47,9 +47,10 @@ export function FilesSidebar({
           {servers.length === 0 ? (
             <p className="px-2.5 py-1 text-[12px] text-white/40">No connected servers</p>
           ) : (
-            <ul className="space-y-px">
+            <ul className="flex flex-col gap-[7px]">
               {servers.map((server) => {
                 const active = server.id === activeId;
+                const address = server.address || server.hostname;
                 return (
                   <li key={server.id}>
                     <button
@@ -62,7 +63,7 @@ export function FilesSidebar({
                           ? `${server.name} is preview data, so its files stay in this browser`
                           : `Drop files to copy them to ${server.name}`
                       }
-                      className="sui-finder-nav-item flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-[5px] text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                      className="sui-finder-nav-item flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-[6px] text-left text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                       onClick={() => onSelectServer(server.id)}
                     >
                       <ServerIcon
@@ -70,9 +71,18 @@ export function FilesSidebar({
                         customIcon={server.customIcon}
                         serverId={server.id}
                         updatedAt={server.updatedAt}
-                        size={16}
+                        size={18}
                       />
-                      <span className="truncate">{server.name}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] leading-tight font-medium">
+                          {server.name}
+                        </span>
+                        {address ? (
+                          <span className="sui-finder-muted mt-0.5 block truncate font-mono text-[11px] leading-tight">
+                            {address}
+                          </span>
+                        ) : null}
+                      </span>
                     </button>
                   </li>
                 );

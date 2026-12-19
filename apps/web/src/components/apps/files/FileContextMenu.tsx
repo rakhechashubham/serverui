@@ -30,6 +30,7 @@ type FileContextMenuProps = FileMenuActions & {
   selectedEntries?: FileEntry[];
   canPaste: boolean;
   onEdit?: () => void;
+  onOpenInIde?: () => void;
   onAddToDesktop?: () => void;
   /** True while an extraction runs in this window; Extract items are disabled. */
   extracting?: boolean;
@@ -81,6 +82,7 @@ export function menuItems({
   return [
     { label: "Open", run: a.onOpen },
     ...(!dir && a.onEdit ? [{ label: "Edit", run: a.onEdit }] : []),
+    ...(a.onOpenInIde ? [{ label: "Open in Code IDE", run: a.onOpenInIde }] : []),
     ...(dir ? [{ label: "Open Terminal", run: a.onTerminalHere }] : []),
     ...(dir && a.onAddToDesktop ? [{ label: "Add to Desktop", run: a.onAddToDesktop }] : []),
     { label: "Copy Path", run: a.onCopyPath },

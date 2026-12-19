@@ -11,6 +11,7 @@ import { BrandMark } from "@/src/components/brand/BrandMark";
 import { WindowManager } from "@/src/components/window/WindowManager";
 import { WindowManagerProvider, useWindowManager } from "@/src/components/window/window-context";
 import { AuraDesktop } from "@/src/components/desktop/AuraDesktop";
+import { BackendTerminalPanel } from "@/src/components/desktop/BackendTerminalPanel";
 import { useAppearance } from "@/src/lib/appearance";
 import { WallpaperBackdrop } from "@/src/lib/wallpaper";
 import { TourProvider } from "@/src/components/desktop/Tour";
@@ -39,7 +40,12 @@ function DesktopSwitch() {
     }
   }, [loadingServers, openWindow, servers.length, serversError]);
 
-  return appearance === "aura" ? <AuraDesktop /> : <DesktopShell />;
+  return (
+    <>
+      {appearance === "aura" ? <AuraDesktop /> : <DesktopShell />}
+      <BackendTerminalPanel />
+    </>
+  );
 }
 
 function DesktopShell() {
@@ -61,6 +67,7 @@ function DesktopShell() {
     function isTypingTarget(target: EventTarget | null) {
       if (!(target instanceof HTMLElement)) return false;
       if (target.closest(".xterm") || target.closest(".xterm-helper-textarea")) return true;
+      if (target.closest(".cm-editor")) return true;
       const tag = target.tagName;
       return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { ApiError } from "@/src/lib/api/client";
 import {
   ARCHIVE_FORMATS,
@@ -41,10 +41,18 @@ import { getFileViewer } from "@/src/lib/files/file-type";
 import { Breadcrumbs } from "@/src/components/apps/files/Breadcrumbs";
 import { DownloadPanel, useDownloadQueue } from "@/src/components/apps/files/DownloadQueue";
 import { FileContextMenu } from "@/src/components/apps/files/FileContextMenu";
+import { FileColumns } from "@/src/components/apps/files/FileColumns";
+import { FileCompact } from "@/src/components/apps/files/FileCompact";
 import { FileGrid } from "@/src/components/apps/files/FileGrid";
 import { FileList } from "@/src/components/apps/files/FileList";
 import { FileToolbar, toolbarClass, type FilesView } from "@/src/components/apps/files/FileToolbar";
 import { FilesSidebar } from "@/src/components/apps/files/FilesSidebar";
+import {
+  processFileEntries,
+  processFileEntriesSync,
+  type SortDirection,
+  type SortField,
+} from "@/src/lib/files/entry-engine";
 import { SERVER_DROP_EVENT } from "@/src/components/apps/files/use-file-move-drag";
 import { ServerIcon } from "@/src/components/servers/ServerIcon";
 import {
@@ -88,7 +96,9 @@ const VIEW_STORAGE_KEY = "serverui-files-view";
 
 function readStoredView(): FilesView {
   try {
-    return localStorage.getItem(VIEW_STORAGE_KEY) === "list" ? "list" : "icons";
+    const raw = localStorage.getItem(VIEW_STORAGE_KEY);
+    if (raw === "list" || raw === "columns" || raw === "compact") return raw;
+    return "icons";
   } catch {
     return "icons";
   }
@@ -177,6 +187,11 @@ export function FilesApp({ payload }: { payload?: WindowPayload }) {
   const [extractJob, setExtractJob] = useState<ExtractJob | null>(null);
   const [extractBusy, setExtractBusy] = useState(false);
   const [view, setView] = useState<FilesView>(readStoredView);
+  const [sortBy, setSortBy] = useState<SortField>("name");
+  const [sortDir, setSortDir] = useState<SortDirection>("asc");
+  const deferredQuery = useDeferredValue(query);
+  const dirCacheRef = useRef<Map<string, FileEntry[]>>(new Map());
+  const processSeqRef = useRef(0);
   const uploadRef = useRef<HTMLInputElement>(null);
   // The folder on screen, read when a background extraction finishes.
   const pathRef = useRef(path);
@@ -202,12 +217,11 @@ export function FilesApp({ payload }: { payload?: WindowPayload }) {
     try {
       const result = await browseFiles(serverId, nextPath);
       if (nextPath === HOME_PATH) setHomeDir(result.path);
-      const sorted = [...result.entries].sort((a, b) => {
-        if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
-        return a.name.localeCompare(b.name);
-      });
+      const sorted = processFileEntriesSync(result.entries, { query: "", sortBy: "name", sortDir: "asc" });
+      const resolved = result.path || nextPath;
+      dirCacheRef.current.set(`${serverId}:${resolved}`, sorted);
       setEntries(sorted);
-      setPath(result.path || nextPath);
+      setPath(resolved);
     } catch (err) {
       setEntries([]);
       setError(err instanceof ApiError ? err.message : "unable to list files");
@@ -228,11 +242,9 @@ export function FilesApp({ payload }: { payload?: WindowPayload }) {
     browseFiles(serverId, start)
       .then((result) => {
         if (cancelled) return;
-        const sorted = [...result.entries].sort((a, b) => {
-          if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
-          return a.name.localeCompare(b.name);
-        });
+        const sorted = processFileEntriesSync(result.entries, { query: "", sortBy: "name", sortDir: "asc" });
         const resolved = result.path || start;
+        dirCacheRef.current.set(`${serverId}:${resolved}`, sorted);
         folderByServer.current[serverId] = resolved;
         setEntries(sorted);
         setPath(resolved);
@@ -328,11 +340,44 @@ export function FilesApp({ payload }: { payload?: WindowPayload }) {
     }
   }
 
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return entries;
-    return entries.filter((entry) => entry.name.toLowerCase().includes(needle));
-  }, [entries, query]);
+  const syncVisible = useMemo(
+    () => processFileEntriesSync(entries, { query: deferredQuery, sortBy, sortDir }),
+    [entries, deferredQuery, sortBy, sortDir],
+  );
+  const [asyncVisible, setAsyncVisible] = useState<{ key: string; items: FileEntry[] } | null>(null);
+  const filterKey = `${entries.length}:${deferredQuery}:${sortBy}:${sortDir}`;
+
+  useEffect(() => {
+    if (entries.length < 200) return;
+    const seq = ++processSeqRef.current;
+    let cancelled = false;
+    void processFileEntries(entries, { query: deferredQuery, sortBy, sortDir }).then((items) => {
+      if (cancelled || seq !== processSeqRef.current) return;
+      setAsyncVisible({ key: filterKey, items });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [entries, deferredQuery, sortBy, sortDir, filterKey]);
+
+  const visible =
+    entries.length >= 200 && asyncVisible?.key === filterKey ? asyncVisible.items : syncVisible;
+
+  const fetchColumnEntries = useCallback(
+    async (dirPath: string): Promise<FileEntry[]> => {
+      const key = `${serverId}:${dirPath}`;
+      const result = await browseFiles(serverId, dirPath);
+      const sorted = processFileEntriesSync(result.entries, { query: "", sortBy, sortDir });
+      dirCacheRef.current.set(key, sorted);
+      return sorted;
+    },
+    [serverId, sortBy, sortDir],
+  );
+
+  const getCachedColumnEntries = useCallback(
+    (dirPath: string): FileEntry[] | undefined => dirCacheRef.current.get(`${serverId}:${dirPath}`),
+    [serverId],
+  );
 
   function selectSingle(targetPath: string) {
     setSelectedPaths(new Set([targetPath]));
@@ -1046,6 +1091,12 @@ export function FilesApp({ payload }: { payload?: WindowPayload }) {
           onForward={forward}
           view={view}
           onViewChange={changeView}
+          sortBy={sortBy}
+          sortDir={sortDir}
+          onSortChange={(field, dir) => {
+            setSortBy(field);
+            setSortDir(dir);
+          }}
           selectedCount={selectedEntries.length}
           query={query}
           onQueryChange={setQuery}
@@ -1431,6 +1482,25 @@ export function FilesApp({ payload }: { payload?: WindowPayload }) {
         <div className="relative flex min-h-0 flex-1 flex-col">
           {view === "icons" ? (
             <FileGrid {...viewProps} />
+          ) : view === "compact" ? (
+            <FileCompact {...viewProps} />
+          ) : view === "columns" ? (
+            <FileColumns
+              path={path}
+              entries={visible}
+              selectedPaths={selectedPaths}
+              query={deferredQuery}
+              fetchColumn={fetchColumnEntries}
+              getCachedColumn={getCachedColumnEntries}
+              onSelect={handleRowSelect}
+              onOpen={openEntry}
+              onNavigate={goTo}
+              onEdit={(entry) =>
+                openWindow("editor", bound({ filePath: entry.path, fileName: entry.name }))
+              }
+              onDownload={(entry) => void onDownloadSelected([entry])}
+              onContextMenu={openContextMenu}
+            />
           ) : (
             <FileList {...viewProps} onParent={() => path !== "/" && goTo(parentPath(path))} />
           )}
@@ -1497,6 +1567,14 @@ export function FilesApp({ payload }: { payload?: WindowPayload }) {
                     bound({ filePath: menu.entry.path, fileName: menu.entry.name }),
                   )
               : undefined
+          }
+          onOpenInIde={() =>
+            openWindow(
+              "editor",
+              bound({
+                cwd: menu.entry?.type === "dir" ? menu.entry.path : path,
+              }),
+            )
           }
           onAddToDesktop={() =>
             addDesktopShortcut(serverId, menu.entry?.path || path, selectedServer?.name)

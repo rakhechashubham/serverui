@@ -24,6 +24,7 @@ export type WindowPayload = {
   cwd?: string;
   isDirectory?: boolean;
   infoOnly?: boolean;
+  openSeq?: number;
 };
 
 export type WindowState = {
@@ -113,6 +114,9 @@ function reducer(state: ManagerState, action: Action): ManagerState {
       const existing = state.windows.find((item) => item.id === id);
       if (existing) {
         const zIndex = nextZ(state);
+        const mergedPayload = action.payload
+          ? { ...action.payload, openSeq: (existing.payload?.openSeq ?? 0) + 1 }
+          : existing.payload;
         return {
           windows: state.windows.map((item) =>
             item.id === existing.id
@@ -120,10 +124,10 @@ function reducer(state: ManagerState, action: Action): ManagerState {
                   ...item,
                   minimized: false,
                   zIndex,
-                  serverId: (action.payload ?? item.payload)?.serverId,
-                  payload: action.payload ?? item.payload,
-                  title: windowTitle(action.app, action.payload ?? item.payload),
-                  chrome: windowChrome(action.app, action.payload ?? item.payload),
+                  serverId: mergedPayload?.serverId,
+                  payload: mergedPayload,
+                  title: windowTitle(action.app, mergedPayload),
+                  chrome: windowChrome(action.app, mergedPayload),
                 }
               : item,
           ),
@@ -239,7 +243,12 @@ function reducer(state: ManagerState, action: Action): ManagerState {
       };
     }
     case "toggle-dock": {
-      const matches = state.windows.filter((item) => item.app === action.app);
+      // Dock Editor button always targets the full Code IDE window ("editor"),
+      // never hijacking per-file Editor windows ("editor:<serverId>:<filePath>").
+      const matches =
+        action.app === "editor"
+          ? state.windows.filter((item) => item.id === "editor")
+          : state.windows.filter((item) => item.app === action.app);
       const existing = matches.reduce<WindowState | undefined>((top, item) => {
         if (!top || item.zIndex > top.zIndex) return item;
         return top;

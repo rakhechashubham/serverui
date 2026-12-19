@@ -60,4 +60,42 @@ describe("server-scoped windows", () => {
     expect(screen.getByText("files:prod:prod")).toBeInTheDocument();
     expect(screen.getByText("files:home:home")).toBeInTheDocument();
   });
+
+  it("opens the full IDE window on Dock toggle even when a per-file Editor window is open", async () => {
+    const user = userEvent.setup();
+
+    function Harness() {
+      const { windows, openWindow, toggleDockApp } = useWindowManager();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => openWindow("editor", { serverId: "prod", filePath: "/etc/hosts", fileName: "hosts" })}
+          >
+            Open File
+          </button>
+          <button type="button" onClick={() => toggleDockApp("editor")}>
+            Dock Editor
+          </button>
+          <ul>
+            {windows.map((item) => (
+              <li key={item.id}>{item.id}</li>
+            ))}
+          </ul>
+        </>
+      );
+    }
+
+    render(
+      <WindowManagerProvider>
+        <Harness />
+      </WindowManagerProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open File" }));
+    expect(screen.getByText("editor:prod:/etc/hosts")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Dock Editor" }));
+    expect(screen.getByText("editor:prod:/etc/hosts")).toBeInTheDocument();
+    expect(screen.getByText("editor")).toBeInTheDocument();
+  });
 });

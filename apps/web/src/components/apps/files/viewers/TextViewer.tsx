@@ -143,7 +143,11 @@ export function PreviewToolbar({
           type="button"
           className={darkCopyClass}
           onClick={() =>
-            openWindow("editor", { filePath: path, fileName: path.split("/").pop() || path })
+            openWindow("editor", {
+              serverId: serverId || undefined,
+              filePath: path,
+              fileName: path.split("/").pop() || path,
+            })
           }
         >
           Edit

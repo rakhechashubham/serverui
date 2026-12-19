@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useRef, type MouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { formatModified, formatSize } from "@/src/lib/files/format";
 import { parentPath, type FileEntry } from "@/src/lib/api/files";
 import { FolderIcon, FinderIcon, kindLabel } from "@/src/components/apps/files/file-icons";
@@ -122,7 +122,7 @@ export function FileList({
   );
 }
 
-function FileItem({
+const FileItem = memo(function FileItem({
   entry,
   selected,
   dropActive,
@@ -146,7 +146,7 @@ function FileItem({
       data-selected={selected}
       data-drop={dropActive}
       {...(entry.type === "dir" ? { [FILE_DROP_ATTR]: entry.path } : {})}
-      className={`sui-finder-row cursor-default select-none ${selected ? "sui-selected" : ""}`}
+      className={`sui-finder-row cursor-default select-none [content-visibility:auto] [contain-intrinsic-size:auto_26px] ${selected ? "sui-selected" : ""}`}
       onPointerDown={onPointerDown}
       onDragStart={(event) => event.preventDefault()}
       onDoubleClick={() => {
@@ -170,7 +170,7 @@ function FileItem({
       <td className="sui-finder-muted truncate px-3 py-[3px]">{kindLabel(entry)}</td>
     </tr>
   );
-}
+});
 
 /** Rubber-band box and drag label shared by the icon and list views. */
 export function FileViewOverlays({

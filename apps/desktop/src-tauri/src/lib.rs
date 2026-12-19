@@ -1,17 +1,33 @@
 mod backend;
+mod explorer;
 mod keyvault;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use backend::{BackendManager, RuntimeConfig};
+use backend::{BackendLogEntry, BackendManager, RuntimeConfig};
 use tauri::Manager;
 
-/// Sole custom IPC surface for the WebView. Returns runtime status for the local Go API.
+/// Returns runtime status for the local Go API.
 /// Does not accept arguments and never exposes shell/filesystem capabilities.
 #[tauri::command]
 fn get_runtime_config(state: tauri::State<'_, Arc<BackendManager>>) -> RuntimeConfig {
     state.config()
+}
+
+/// Returns captured sanitized backend logs after an optional cursor id.
+#[tauri::command]
+fn get_backend_logs(
+    state: tauri::State<'_, Arc<BackendManager>>,
+    after_id: Option<u64>,
+) -> Vec<BackendLogEntry> {
+    state.logs_since(after_id)
+}
+
+/// Clears the in-memory backend log buffer.
+#[tauri::command]
+fn clear_backend_logs(state: tauri::State<'_, Arc<BackendManager>>) {
+    state.clear_logs();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -32,7 +48,12 @@ pub fn run() {
 
     builder
         .manage(manager)
-        .invoke_handler(tauri::generate_handler![get_runtime_config])
+        .invoke_handler(tauri::generate_handler![
+            get_runtime_config,
+            get_backend_logs,
+            clear_backend_logs,
+            explorer::sort_filter_entries
+        ])
         .setup(move |app| {
             let resource_dir = app
                 .path()

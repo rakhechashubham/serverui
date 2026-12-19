@@ -57,6 +57,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/domains", s.placeholder("domains"))
 	mux.HandleFunc("GET /api/files", s.listFiles)
 	mux.HandleFunc("GET /api/files/read", s.readFile)
+	mux.HandleFunc("GET /api/files/search", s.searchFiles)
 	mux.HandleFunc("GET /api/files/download", s.downloadFile)
 	mux.HandleFunc("PUT /api/files/write", s.writeFile)
 	mux.HandleFunc("POST /api/files/write", s.writeFile)
@@ -592,13 +593,71 @@ func (s *Server) readFile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, preview)
 }
 
+func (s *Server) searchFiles(w http.ResponseWriter, r *http.Request) {
+	id, err := requestServerID(r)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	rawQ := r.URL.Query().Get("q")
+	if strings.ContainsRune(rawQ, 0) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid search query"})
+		return
+	}
+	query := strings.TrimSpace(rawQ)
+	if query == "" || len(query) > 256 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid search query"})
+		return
+	}
+	limit := 100
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid limit"})
+			return
+		}
+		if parsed < 1 {
+			parsed = 1
+		} else if parsed > 500 {
+			parsed = 500
+		}
+		limit = parsed
+	}
+	cs := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("caseSensitive")))
+	caseSensitive := cs == "true" || cs == "1"
+
+	path := r.URL.Query().Get("path")
+	if _, err := filesystem.CleanPath(path); err != nil {
+		writeError(w, err)
+		return
+	}
+	if s.servers != nil {
+		if _, err := s.servers.Get(r.Context(), id); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	if path == "~" {
+		if path, err = s.files.Home(id); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	result, err := s.files.Search(r.Context(), id, path, query, limit, caseSensitive)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ServerID string `json:"serverId"`
 		Path     string `json:"path"`
 		Content  string `json:"content"`
 	}
-	if err := decodeJSON(w, r, &body); err != nil {
+	if err := decodeJSONWithLimit(w, r, &body, 8<<20); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 		return
 	}
@@ -1016,7 +1075,11 @@ func bodyOrQueryServerID(r *http.Request, bodyID string) (string, error) {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dest any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	return decodeJSONWithLimit(w, r, dest, 2<<20)
+}
+
+func decodeJSONWithLimit(w http.ResponseWriter, r *http.Request, dest any, maxBytes int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	decoder := json.NewDecoder(r.Body)
 	return decoder.Decode(dest)
 }
@@ -1041,6 +1104,11 @@ func writeError(w http.ResponseWriter, err error) {
 			code = http.StatusForbidden
 		}
 		writeJSON(w, code, map[string]string{"error": opErr.Message})
+		return
+	}
+	var sshErr *sshx.SSHError
+	if errors.As(err, &sshErr) {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": sshx.PublicError(err)})
 		return
 	}
 	msg := err.Error()

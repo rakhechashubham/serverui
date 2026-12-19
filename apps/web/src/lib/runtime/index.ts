@@ -10,7 +10,11 @@ export {
 } from "@/src/lib/runtime/api";
 export {
   bootstrapRuntime,
+  clearBackendLogs,
+  getBackendLogs,
   watchDesktopBackend,
+  type BackendLogEntry,
+  type BackendLogStream,
   type BootstrapResult,
 } from "@/src/lib/runtime/bootstrap";
 export {

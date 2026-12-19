@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { AppearanceSettings } from "@/src/components/shell/AppearanceSettings";
 import { ThemeToggleFull } from "@/src/components/desktop/ThemeToggle";
 import { useAppearance, type AppearanceId } from "@/src/lib/appearance";
+import { useBackendTerminalPrefs } from "@/src/lib/backend-terminal-prefs";
 import { useWallpaper, type WallpaperId } from "@/src/lib/wallpaper";
 
 /**
@@ -25,6 +26,7 @@ export function SettingsApp() {
   const [wallpaperError, setWallpaperError] = useState<string | null>(null);
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const { appearance, setAppearance } = useAppearance();
+  const { showBackendTerminal, setShowBackendTerminal } = useBackendTerminalPrefs();
 
   return (
     <div className="flex h-full min-h-0 overflow-hidden sui-app">
@@ -194,6 +196,35 @@ export function SettingsApp() {
               {wallpaperError}
             </p>
           ) : null}
+        </section>
+
+        <section
+          className="sui-card mt-6 max-w-2xl space-y-3 rounded-[14px] p-4"
+          aria-labelledby="settings-backend-terminal"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <h4 id="settings-backend-terminal" className="text-sm font-medium sui-title">
+                Backend Terminal
+              </h4>
+              <p className="text-sm leading-6 sui-muted">
+                Keep ServerUI&apos;s local backend hidden inside the app instead of opening a
+                separate Windows console window. Toggle this to show or hide live backend logs right
+                inside ServerUI.
+              </p>
+            </div>
+            <label className="mt-0.5 flex shrink-0 cursor-pointer items-center gap-2 text-sm sui-title">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="Show backend terminal in app"
+                checked={showBackendTerminal}
+                onChange={(event) => setShowBackendTerminal(event.target.checked)}
+                className="size-4 accent-sky-400"
+              />
+              <span>{showBackendTerminal ? "Shown" : "Hidden"}</span>
+            </label>
+          </div>
         </section>
       </div>
     </div>

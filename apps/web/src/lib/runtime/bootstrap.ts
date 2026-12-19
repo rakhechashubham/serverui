@@ -86,6 +86,39 @@ export async function bootstrapRuntime(): Promise<BootstrapResult> {
   return { kind: "desktop", config: failed };
 }
 
+export type BackendLogStream = "stdout" | "stderr" | "system";
+
+export type BackendLogEntry = {
+  id: number;
+  stream: BackendLogStream;
+  line: string;
+  timestampMs: number;
+};
+
+/** Returns captured sanitized backend logs from the desktop shell after an optional cursor id. */
+export async function getBackendLogs(afterId?: number): Promise<BackendLogEntry[]> {
+  if (!(await isTauriShell())) return [];
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    return await invoke<BackendLogEntry[]>("get_backend_logs", {
+      afterId: afterId ?? null,
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** Clears the in-memory backend log buffer inside the desktop shell. */
+export async function clearBackendLogs(): Promise<void> {
+  if (!(await isTauriShell())) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    await invoke("clear_backend_logs");
+  } catch {
+    // Ignore IPC errors while stopping or outside desktop shell.
+  }
+}
+
 /** Polls Tauri for backend crash / stop after the UI is running. */
 export async function watchDesktopBackend(
   onStopped: (message: string) => void,

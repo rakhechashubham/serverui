@@ -46,9 +46,12 @@ Tauri WebView
 
 ## Tauri IPC
 
-Exposed custom command:
+Exposed custom commands:
 
 - `get_runtime_config` — no arguments; returns mode/status/origin/token for the current launch.
+- `get_backend_logs` — optional `after_id` cursor; returns sanitized stdout/stderr/system lines from the in-memory ring buffer (secret-bearing lines are dropped before storage).
+- `clear_backend_logs` — no arguments; clears the in-memory backend log buffer.
+- `sort_filter_entries` — pure in-memory filter and folder-first sort helper for File Explorer directory listings; performs no filesystem, shell, or network access.
 
 Also enabled (Phase 4, least privilege):
 

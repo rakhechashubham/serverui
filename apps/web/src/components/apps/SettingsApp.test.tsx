@@ -21,6 +21,7 @@ describe("SettingsApp", () => {
     localStorage.removeItem("serverui-theme");
     localStorage.removeItem("serverui-wallpaper");
     localStorage.removeItem("serverui-wallpaper-light");
+    localStorage.removeItem("serverui-backend-terminal-prefs");
   });
 
   it("shows the General tab with wallpaper selection", async () => {
@@ -65,5 +66,22 @@ describe("SettingsApp", () => {
     expect(screen.getByRole("option", { name: "Fjord" }).querySelector("span")).toHaveStyle({
       backgroundImage: 'url("/wallpapers/fjord.png")',
     });
+  });
+
+  it("toggles the in-app backend terminal preference", async () => {
+    render(
+      <ThemeProvider>
+        <WallpaperProvider>
+          <SettingsApp />
+        </WallpaperProvider>
+      </ThemeProvider>,
+    );
+    const toggle = screen.getByRole("switch", { name: "Show backend terminal in app" });
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(JSON.parse(localStorage.getItem("serverui-backend-terminal-prefs") || "{}")).toMatchObject(
+      { visible: true },
+    );
   });
 });

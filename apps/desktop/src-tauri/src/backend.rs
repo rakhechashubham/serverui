@@ -1,19 +1,22 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use rand::RngCore;
 use serde::Serialize;
 
 const LOCAL_AUTH_HEADER: &str = "X-ServerUI-Local-Token";
+const MAX_LOG_ENTRIES: usize = 1000;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -34,8 +37,79 @@ pub struct RuntimeConfig {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendLogEntry {
+    pub id: u64,
+    pub stream: String,
+    pub line: String,
+    pub timestamp_ms: u64,
+}
+
+struct LogStore {
+    next_id: u64,
+    entries: VecDeque<BackendLogEntry>,
+}
+
+impl LogStore {
+    fn new() -> Self {
+        Self {
+            next_id: 1,
+            entries: VecDeque::with_capacity(256),
+        }
+    }
+
+    fn push(&mut self, stream: &str, raw_line: &str) {
+        let trimmed = raw_line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() || is_secret_line(trimmed) {
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        if self.entries.len() >= MAX_LOG_ENTRIES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(BackendLogEntry {
+            id,
+            stream: stream.to_string(),
+            line: trimmed.to_string(),
+            timestamp_ms,
+        });
+    }
+
+    fn since(&self, after_id: Option<u64>) -> Vec<BackendLogEntry> {
+        match after_id {
+            Some(cursor) => self
+                .entries
+                .iter()
+                .filter(|entry| entry.id > cursor)
+                .cloned()
+                .collect(),
+            None => self.entries.iter().cloned().collect(),
+        }
+    }
+
+    fn stderr_text(&self) -> String {
+        self.entries
+            .iter()
+            .filter(|entry| entry.stream == "stderr")
+            .map(|entry| entry.line.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 pub struct BackendManager {
     inner: Mutex<BackendInner>,
+    logs: Arc<Mutex<LogStore>>,
 }
 
 struct BackendInner {
@@ -56,11 +130,31 @@ impl BackendManager {
                     error: None,
                 },
             }),
+            logs: Arc::new(Mutex::new(LogStore::new())),
         })
     }
 
     pub fn config(&self) -> RuntimeConfig {
         self.inner.lock().expect("backend lock").config.clone()
+    }
+
+    pub fn logs_since(&self, after_id: Option<u64>) -> Vec<BackendLogEntry> {
+        self.logs
+            .lock()
+            .map(|store| store.since(after_id))
+            .unwrap_or_default()
+    }
+
+    pub fn clear_logs(&self) {
+        if let Ok(mut store) = self.logs.lock() {
+            store.clear();
+        }
+    }
+
+    fn log_system(&self, line: &str) {
+        if let Ok(mut store) = self.logs.lock() {
+            store.push("system", line);
+        }
     }
 
     pub fn start(self: &Arc<Self>, app_dir: &Path, data_dir: &Path) -> Result<(), String> {
@@ -93,7 +187,7 @@ impl BackendManager {
 
         let mut cmd = Command::new(&binary);
         cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env("SERVERUI_DESKTOP", "1")
             .env("SERVERUI_LISTEN_HOST", "127.0.0.1")
@@ -102,6 +196,13 @@ impl BackendManager {
             .env("SERVERUI_CREDENTIAL_ENCRYPTION_KEY", encryption_key);
 
         apply_storage_env(&mut cmd, data_dir, &env_map);
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // Run the Go backend without spawning a separate Windows console window.
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
 
         #[cfg(unix)]
         {
@@ -117,14 +218,25 @@ impl BackendManager {
             }
         }
 
+        self.log_system(&format!(
+            "Starting backend ({}) on 127.0.0.1:{port}",
+            binary
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "serverui-server".into())
+        ));
+
         let mut child = cmd.spawn().map_err(|err| {
-            format!(
+            let msg = format!(
                 "ServerUI backend failed to start (could not launch {}): {err}",
                 binary.display()
-            )
+            );
+            self.log_system(&msg);
+            msg
         })?;
 
-        let stderr_buf = capture_stderr(&mut child);
+        capture_stream(child.stdout.take(), "stdout", Arc::clone(&self.logs));
+        capture_stream(child.stderr.take(), "stderr", Arc::clone(&self.logs));
 
         {
             let mut guard = self.inner.lock().expect("backend lock");
@@ -135,13 +247,14 @@ impl BackendManager {
         // Keep the Child locally while waiting so we can detect early exit and
         // surface stderr (e.g. PostgreSQL not running) instead of spinning for
         // the full healthcheck timeout with status stuck on "starting".
-        match wait_until_ready(&mut child, &origin, &token, Duration::from_secs(45), &stderr_buf)
-        {
+        match wait_until_ready(&mut child, &origin, &token, Duration::from_secs(45), &self.logs) {
             Ok(()) => {
                 let mut guard = self.inner.lock().expect("backend lock");
                 guard.child = Some(child);
                 guard.config.status = BackendStatus::Ready;
                 guard.config.error = None;
+                drop(guard);
+                self.log_system(&format!("Backend ready at {origin}"));
             }
             Err(err) => {
                 let _ = child.kill();
@@ -151,6 +264,8 @@ impl BackendManager {
                 guard.config.status = BackendStatus::Failed;
                 guard.config.error = Some(err.clone());
                 guard.config.local_auth_token.clear();
+                drop(guard);
+                self.log_system(&format!("Backend failed to start: {err}"));
                 return Err(err);
             }
         }
@@ -172,14 +287,17 @@ impl BackendManager {
                 return;
             };
             match child.try_wait() {
-                Ok(Some(_)) => {
+                Ok(Some(status)) => {
                     guard.child = None;
-                    if guard.config.status == BackendStatus::Ready {
+                    let unexpected = guard.config.status == BackendStatus::Ready;
+                    if unexpected {
                         guard.config.status = BackendStatus::Stopped;
                         guard.config.error =
                             Some("ServerUI backend stopped unexpectedly.".into());
                         guard.config.local_auth_token.clear();
                     }
+                    drop(guard);
+                    self.log_system(&format!("Backend exited ({status})"));
                     return;
                 }
                 Ok(None) => {}
@@ -198,6 +316,8 @@ impl BackendManager {
             guard.config.status = BackendStatus::Stopped;
         }
         guard.config.local_auth_token.clear();
+        drop(guard);
+        self.log_system("Backend stopped.");
     }
 }
 
@@ -219,6 +339,7 @@ fn terminate_child(child: &mut Child) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
         // On Windows the Go process is a direct child; kill the tree via taskkill
         // when available, otherwise fall back to Child::kill.
         let pid = child.id();
@@ -227,6 +348,7 @@ fn terminate_child(child: &mut Child) -> std::io::Result<()> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
         let _ = child.kill();
         let _ = child.wait();
@@ -455,27 +577,39 @@ fn apply_postgres_env(cmd: &mut Command, env_map: &HashMap<String, String>) {
         .env("POSTGRES_PORT", port);
 }
 
-fn capture_stderr(child: &mut Child) -> Arc<Mutex<String>> {
-    let buf = Arc::new(Mutex::new(String::new()));
-    if let Some(mut stderr) = child.stderr.take() {
-        let buf_writer = Arc::clone(&buf);
+fn capture_stream<R: Read + Send + 'static>(
+    stream: Option<R>,
+    stream_name: &'static str,
+    logs: Arc<Mutex<LogStore>>,
+) {
+    if let Some(reader) = stream {
         thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stderr.read_to_string(&mut text);
-            if let Ok(mut guard) = buf_writer.lock() {
-                *guard = text;
+            let buf_reader = BufReader::new(reader);
+            for line in buf_reader.lines() {
+                let Ok(text) = line else {
+                    break;
+                };
+                if let Ok(mut store) = logs.lock() {
+                    store.push(stream_name, &text);
+                }
             }
         });
     }
-    buf
 }
 
-fn stderr_snapshot(buf: &Arc<Mutex<String>>) -> String {
+fn stderr_snapshot(logs: &Arc<Mutex<LogStore>>) -> String {
     // Give the reader thread a brief moment after process exit.
     thread::sleep(Duration::from_millis(50));
-    buf.lock()
-        .map(|g| g.clone())
+    logs.lock()
+        .map(|store| store.stderr_text())
         .unwrap_or_default()
+}
+
+fn is_secret_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("credential_encryption_key")
+        || lower.contains("local_auth_token")
+        || lower.contains("password=")
 }
 
 fn format_backend_exit_error(stderr: &str, last_health_err: &str) -> String {
@@ -494,12 +628,7 @@ fn sanitize_backend_stderr(raw: &str) -> String {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .filter(|line| {
-            let lower = line.to_ascii_lowercase();
-            !lower.contains("credential_encryption_key")
-                && !lower.contains("local_auth_token")
-                && !lower.contains("password=")
-        })
+        .filter(|line| !is_secret_line(line))
         .collect();
     // Keep the most relevant tail (Go log.Fatal message is usually last).
     if lines.len() > 6 {
@@ -513,14 +642,14 @@ fn wait_until_ready(
     origin: &str,
     token: &str,
     timeout: Duration,
-    stderr_buf: &Arc<Mutex<String>>,
+    logs: &Arc<Mutex<LogStore>>,
 ) -> Result<(), String> {
     let started = Instant::now();
     let mut last_err = "backend did not become ready".to_string();
     while started.elapsed() < timeout {
         match child.try_wait() {
             Ok(Some(_status)) => {
-                let stderr = stderr_snapshot(stderr_buf);
+                let stderr = stderr_snapshot(logs);
                 return Err(format_backend_exit_error(&stderr, &last_err));
             }
             Ok(None) => {}
@@ -538,7 +667,7 @@ fn wait_until_ready(
 
     match child.try_wait() {
         Ok(Some(_)) => {
-            let stderr = stderr_snapshot(stderr_buf);
+            let stderr = stderr_snapshot(logs);
             Err(format_backend_exit_error(&stderr, &last_err))
         }
         _ => Err(format!("ServerUI backend failed to start: {last_err}")),
@@ -615,5 +744,36 @@ mod tests {
         assert!(cleaned.contains("final useful line"));
         assert!(!cleaned.to_ascii_lowercase().contains("credential_encryption_key"));
         assert!(!cleaned.to_ascii_lowercase().contains("password="));
+    }
+
+    #[test]
+    fn log_store_filters_secrets_and_supports_incremental_reads() {
+        let mut store = LogStore::new();
+        store.push("stdout", "server listening");
+        store.push("stderr", "LOCAL_AUTH_TOKEN=secret");
+        store.push("stderr", "warn: slow query");
+        let all = store.since(None);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].stream, "stdout");
+        assert_eq!(all[1].stream, "stderr");
+
+        let newer = store.since(Some(all[0].id));
+        assert_eq!(newer.len(), 1);
+        assert_eq!(newer[0].line, "warn: slow query");
+
+        store.clear();
+        assert!(store.since(None).is_empty());
+    }
+
+    #[test]
+    fn log_store_caps_ring_buffer() {
+        let mut store = LogStore::new();
+        for i in 0..(MAX_LOG_ENTRIES + 25) {
+            store.push("stdout", &format!("line {i}"));
+        }
+        let all = store.since(None);
+        assert_eq!(all.len(), MAX_LOG_ENTRIES);
+        assert_eq!(all[0].line, "line 25");
+        assert_eq!(all[all.len() - 1].line, format!("line {}", MAX_LOG_ENTRIES + 24));
     }
 }

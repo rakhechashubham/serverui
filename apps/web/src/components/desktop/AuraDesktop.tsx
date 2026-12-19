@@ -47,6 +47,7 @@ export function AuraDesktop() {
     function isTypingTarget(target: EventTarget | null) {
       if (!(target instanceof HTMLElement)) return false;
       if (target.closest(".xterm") || target.closest(".xterm-helper-textarea")) return true;
+      if (target.closest(".cm-editor")) return true;
       const tag = target.tagName;
       return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;
     }

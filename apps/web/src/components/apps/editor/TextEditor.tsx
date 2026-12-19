@@ -1,26 +1,37 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Settings } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/src/lib/api/client";
 import { readFile, writeFile } from "@/src/lib/api/files";
 import { looksLikeText } from "@/src/lib/files/file-type";
+import { readPreviewFile, writePreviewFile } from "@/src/lib/preview-files";
+import { isSampleServer } from "@/src/lib/sample-servers";
 import { useSelectedServer } from "@/src/lib/session";
-import { setCloseGuard } from "@/src/components/window/window-context";
+import { useTheme } from "@/src/lib/theme";
+import { useAppearance } from "@/src/lib/appearance";
+import { setCloseGuard, useWindowManager } from "@/src/components/window/window-context";
 import {
   ViewerMessage,
   darkViewerButtonClass,
 } from "@/src/components/apps/files/viewers/viewer-ui";
+import { CodeMirrorView } from "@/src/components/apps/editor/CodeMirrorView";
+import { EditorSettingsPanel } from "@/src/components/apps/editor/EditorSettingsPanel";
+import { EditorStatusBar } from "@/src/components/apps/editor/EditorStatusBar";
+import { getLanguageLabel } from "@/src/components/apps/editor/editor-languages";
+import { fromDisk, toDisk, type CursorPosition } from "@/src/components/apps/editor/editor-state";
+import {
+  animationStyleVars,
+  buildEditorBackgroundStyle,
+  getAnimationTier,
+  resolveEffectiveFps,
+  useDisplayRefreshRate,
+  useEditorPrefs,
+} from "@/src/lib/editor-prefs";
+
+export { fromDisk, toDisk };
 
 type Loaded = { text: string; crlf: boolean; writable: boolean };
-
-/** A textarea always reports "\n"; files that used "\r\n" get it back on save. */
-export function toDisk(text: string, crlf: boolean) {
-  return crlf ? text.replace(/\r?\n/g, "\r\n") : text;
-}
-
-export function fromDisk(content: string): { text: string; crlf: boolean } {
-  return { text: content.replace(/\r\n/g, "\n"), crlf: content.includes("\r\n") };
-}
 
 export function TextEditor({
   filePath,
@@ -35,14 +46,24 @@ export function TextEditor({
 }) {
   const server = useSelectedServer();
   const serverId = server?.id || "";
+  const { openWindow } = useWindowManager();
+  const { theme } = useTheme();
+  const { appearance } = useAppearance();
+  const { prefs, updatePrefs, resetPrefs } = useEditorPrefs();
+  const { detectedHz, detecting: detectingHz, redetect: redetectHz } = useDisplayRefreshRate();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [refused, setRefused] = useState<{ title: string; detail: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const [cursor, setCursor] = useState<CursorPosition>({
+    line: 1,
+    col: 1,
+    selectionLength: 0,
+  });
   const [nonce, setNonce] = useState(0);
-  const gutterRef = useRef<HTMLDivElement>(null);
 
   const dirty = loaded !== null && value !== loaded.text;
   const dirtyRef = useRef(false);
@@ -53,7 +74,11 @@ export function TextEditor({
   useEffect(() => {
     if (!serverId) return;
     let cancelled = false;
-    readFile(serverId, filePath)
+    const loader = isSampleServer(serverId)
+      ? Promise.resolve().then(() => readPreviewFile(serverId, filePath))
+      : readFile(serverId, filePath);
+
+    loader
       .then((result) => {
         if (cancelled) return;
         if (result.binary || !looksLikeText(result.content)) {
@@ -67,7 +92,7 @@ export function TextEditor({
           // Saving a truncated preview would cut the file, so large files are never editable here.
           setRefused({
             title: "This file is too large to edit here",
-            detail: "Only the first 512 KB can be loaded. Use the Terminal or download it instead.",
+            detail: "Only the first 2 MB can be loaded. Use the Terminal or download it instead.",
           });
           return;
         }
@@ -104,8 +129,13 @@ export function TextEditor({
     setSaving(true);
     setStatus(null);
     const snapshot = value;
+    const diskContent = toDisk(snapshot, loaded.crlf);
     try {
-      await writeFile(serverId, filePath, toDisk(snapshot, loaded.crlf));
+      if (isSampleServer(serverId)) {
+        writePreviewFile(serverId, filePath, diskContent);
+      } else {
+        await writeFile(serverId, filePath, diskContent);
+      }
       setLoaded({ ...loaded, text: snapshot });
       setStatus({ ok: true, message: "Saved" });
     } catch (err) {
@@ -116,19 +146,13 @@ export function TextEditor({
     }
   }, [dirty, filePath, loaded, saving, serverId, value]);
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-      event.preventDefault();
+  useEffect(() => {
+    if (prefs.autoSave !== "delay" || !loaded || !dirty || saving || !loaded.writable) return;
+    const id = window.setTimeout(() => {
       void save();
-      return;
-    }
-    if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
-      event.preventDefault();
-      const el = event.currentTarget;
-      el.setRangeText("\t", el.selectionStart, el.selectionEnd, "end");
-      setValue(el.value);
-    }
-  }
+    }, prefs.autoSaveDelayMs);
+    return () => window.clearTimeout(id);
+  }, [prefs.autoSave, prefs.autoSaveDelayMs, loaded, dirty, saving, save]);
 
   if (loadError) {
     return (
@@ -154,73 +178,140 @@ export function TextEditor({
     );
   }
 
-  const lineCount = value.split("\n").length;
+  const languageLabel = getLanguageLabel(fileName);
+  const bg = buildEditorBackgroundStyle(prefs);
+  const animVars = animationStyleVars(prefs.animationLevel, detectedHz);
+  const animTier = getAnimationTier(prefs.animationLevel);
+  const effectiveFps = resolveEffectiveFps(prefs.animationLevel, detectedHz);
 
   return (
-    <div className="flex h-full flex-col text-[#d7d7d7]">
-      <div className="sui-toolbar flex items-center gap-2 border-b sui-hairline px-3 py-2 text-[12px]">
-        <span className="min-w-0 flex-1 truncate font-mono text-white/60" title={filePath}>
-          {filePath}
-          {dirty ? (
-            <span aria-label="Unsaved changes" className="ml-2 text-amber-300">
-              ●
+    <div
+      data-editor-anim={prefs.animationLevel === "off" ? "off" : "on"}
+      className="sui-editor-surface relative flex h-full flex-col text-[#d7d7d7]"
+      style={{ ...animVars, ...bg.layerStyle }}
+    >
+      {bg.translucentEditor ? (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-0"
+          style={bg.overlayStyle}
+        />
+      ) : null}
+      <div className="relative z-10 flex h-full min-h-0 flex-col">
+        <div className="sui-toolbar flex items-center gap-2 border-b sui-hairline px-3 py-2 text-[12px]">
+          <span className="min-w-0 flex-1 truncate font-mono text-white/60" title={filePath}>
+            {filePath}
+            {dirty ? (
+              <span aria-label="Unsaved changes" className="ml-2 text-amber-300">
+                ●
+              </span>
+            ) : null}
+          </span>
+          {status ? (
+            <span role="status" className={status.ok ? "text-emerald-300" : "text-red-300"}>
+              {status.message}
             </span>
           ) : null}
-        </span>
-        {status ? (
-          <span role="status" className={status.ok ? "text-emerald-300" : "text-red-300"}>
-            {status.message}
-          </span>
-        ) : null}
-        <button
-          type="button"
-          className={darkViewerButtonClass}
-          disabled={!dirty || saving || !loaded.writable}
-          onClick={() => void save()}
-        >
-          {saving ? "Saving…" : "Save"}
-        </button>
-      </div>
-      {!loaded.writable ? (
-        <p
-          role="alert"
-          className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-200"
-        >
-          Read-only: {server?.username ? `“${server.username}”` : "the SSH user"} can’t write this
-          file. Saving with elevated permissions (sudo) isn’t supported; use the Terminal for this
-          file.
-        </p>
-      ) : null}
-      <div className="flex min-h-0 flex-1 font-mono text-[12.5px] leading-6">
-        <div
-          ref={gutterRef}
-          aria-hidden
-          className="shrink-0 select-none overflow-hidden py-3 pl-3 pr-2 text-right text-white/30"
-        >
-          {Array.from({ length: lineCount }, (_, i) => (
-            <div key={i}>{i + 1}</div>
-          ))}
+          <button
+            type="button"
+            aria-label="Editor Settings"
+            title="Editor Settings"
+            className="flex size-7 items-center justify-center rounded-md bg-white/10 text-white/80 outline-none hover:bg-white/15 hover:text-white"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Settings aria-hidden className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            className={darkViewerButtonClass}
+            onClick={() =>
+              openWindow("editor", {
+                serverId: serverId || undefined,
+                serverName: server?.name,
+                cwd: filePath.slice(0, Math.max(1, filePath.lastIndexOf("/"))) || "/",
+              })
+            }
+          >
+            Open in IDE
+          </button>
+          <button
+            type="button"
+            className={darkViewerButtonClass}
+            disabled={!dirty || saving || !loaded.writable}
+            onClick={() => void save()}
+          >
+            {saving ? "Saving…" : "Save"}
+          </button>
         </div>
-        <textarea
-          aria-label={`Contents of ${fileName}`}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          wrap="off"
-          readOnly={!loaded.writable}
-          className="min-h-0 flex-1 resize-none bg-transparent py-3 pr-3 outline-none"
-          style={{ tabSize: 4 }}
-          value={value}
-          onChange={(event) => {
-            setValue(event.target.value);
-            setStatus(null);
-          }}
-          onKeyDown={onKeyDown}
-          onScroll={(event) => {
-            if (gutterRef.current) gutterRef.current.scrollTop = event.currentTarget.scrollTop;
-          }}
+        {!loaded.writable ? (
+          <p
+            role="alert"
+            className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-200"
+          >
+            Read-only: {server?.username ? `“${server.username}”` : "the SSH user"} can’t write this
+            file. Saving with elevated permissions (sudo) isn’t supported; use the Terminal for this
+            file.
+          </p>
+        ) : null}
+        <div className="min-h-0 flex-1">
+          <CodeMirrorView
+            value={value}
+            fileName={fileName}
+            readOnly={!loaded.writable}
+            wordWrap={prefs.wordWrap}
+            tabSize={prefs.tabSize}
+            insertSpaces={prefs.insertSpaces}
+            showLineNumbers={prefs.lineNumbers}
+            showFoldGutter={prefs.foldGutter}
+            showActiveLine={prefs.highlightActiveLine}
+            showBracketMatching={prefs.bracketMatching}
+            enableAutoCloseBrackets={prefs.autoCloseBrackets}
+            showWhitespace={prefs.showWhitespace}
+            cursorBlink={prefs.cursorBlink}
+            noAnimation={prefs.animationLevel === "off"}
+            targetFps={effectiveFps}
+            animDurationMs={animTier.durationMs}
+            fontSize={prefs.fontSize}
+            lineHeight={prefs.lineHeight}
+            fontFamily={prefs.fontFamily}
+            themePreset={prefs.themePreset}
+            customColors={prefs.customColors}
+            translucent={bg.translucentEditor}
+            themeMode={theme === "light" ? "light" : "dark"}
+            appearance={appearance === "aura" ? "aura" : "macos"}
+            ariaLabel={`Contents of ${fileName}`}
+            onChange={(next) => {
+              setValue(next);
+              setStatus(null);
+            }}
+            onSave={() => void save()}
+            onCursorChange={setCursor}
+          />
+        </div>
+        <EditorStatusBar
+          cursor={cursor}
+          languageLabel={languageLabel}
+          crlf={loaded.crlf}
+          tabSize={prefs.tabSize}
+          writable={loaded.writable}
+          status={status}
+          serverName={server?.name}
+          wordWrap={prefs.wordWrap}
+          onToggleWordWrap={() => updatePrefs({ wordWrap: !prefs.wordWrap })}
         />
       </div>
+      <EditorSettingsPanel
+        open={settingsOpen}
+        prefs={prefs}
+        detectedHz={detectedHz}
+        detectingHz={detectingHz}
+        themeMode={theme === "light" ? "light" : "dark"}
+        appearance={appearance === "aura" ? "aura" : "macos"}
+        onRedetectHz={redetectHz}
+        onUpdate={updatePrefs}
+        onReset={resetPrefs}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

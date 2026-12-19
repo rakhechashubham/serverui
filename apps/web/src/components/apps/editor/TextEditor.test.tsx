@@ -26,10 +26,29 @@ vi.mock("@/src/lib/api/files", async () => {
 
 vi.mock("@/src/lib/session", () => ({
   useSelectedServer: () => ({ id: "srv-1", name: "Prod", username: "deploy" }),
+  useSession: () => ({
+    servers: [
+      { id: "srv-1", name: "Prod", username: "deploy", address: "10.0.0.1", connected: true },
+    ],
+    connectServer: vi.fn(),
+  }),
+}));
+
+vi.mock("@/src/lib/theme", () => ({
+  useTheme: () => ({ theme: "dark", toggleTheme: vi.fn() }),
+}));
+
+vi.mock("@/src/lib/appearance", () => ({
+  useAppearance: () => ({ appearance: "macos", prefs: { clock12: false } }),
 }));
 
 const payload = { filePath: "/etc/app.conf", fileName: "app.conf" };
 const id = editorWindowId(payload.filePath);
+
+function replaceEditorText(el: HTMLElement, nextText: string) {
+  el.textContent = nextText;
+  fireEvent.input(el, { target: el });
+}
 
 // Renders the editor the way WindowManager does, with a stand-in for the window's close button.
 function OpenEditor() {
@@ -65,7 +84,7 @@ describe("line endings", () => {
   });
 });
 
-describe("TextEditor", () => {
+describe("TextEditor (CodeMirror 6)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     writeFileMock.mockResolvedValue({ status: "ok" });
@@ -78,18 +97,19 @@ describe("TextEditor", () => {
       writable: true,
     });
     renderEditor();
-    const area = await screen.findByLabelText("Contents of app.conf");
-    expect(area).toHaveValue("port=80\n");
+    const editor = await screen.findByLabelText("Contents of app.conf");
+    expect(editor.textContent).toContain("port=80");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
-    fireEvent.change(area, { target: { value: "port=8080\n" } });
-    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
-    fireEvent.keyDown(area, { key: "s", metaKey: true });
+    // Update content directly via CodeMirror's DOM mutation observer / key input.
+    replaceEditorText(editor, "port=8080\n");
+    await screen.findByLabelText("Unsaved changes");
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
 
     await waitFor(() =>
       expect(writeFileMock).toHaveBeenCalledWith("srv-1", "/etc/app.conf", "port=8080\r\n"),
     );
-    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect((await screen.findAllByText("Saved")).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
   });
 
@@ -98,18 +118,19 @@ describe("TextEditor", () => {
     readFileMock.mockResolvedValue({ path: "/etc/app.conf", content: "a", writable: true });
     writeFileMock.mockRejectedValue(new ApiError("permission denied", 403));
     renderEditor();
-    const area = await screen.findByLabelText("Contents of app.conf");
-    fireEvent.change(area, { target: { value: "b" } });
+    const editor = await screen.findByLabelText("Contents of app.conf");
+    replaceEditorText(editor, "b");
+    await screen.findByLabelText("Unsaved changes");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Not saved: permission denied")).toBeInTheDocument();
+    expect((await screen.findAllByText("Not saved: permission denied")).length).toBeGreaterThan(0);
     expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
   });
 
   it("opens files the SSH user can't write as read-only", async () => {
     readFileMock.mockResolvedValue({ path: "/etc/app.conf", content: "a", writable: false });
     renderEditor();
-    const area = await screen.findByLabelText("Contents of app.conf");
-    expect(area).toHaveAttribute("readonly");
+    const editor = await screen.findByLabelText("Contents of app.conf");
+    expect(editor).toHaveAttribute("aria-readonly", "true");
     expect(screen.getByRole("alert")).toHaveTextContent(
       /Read-only: “deploy” can’t write this file/,
     );
@@ -132,8 +153,9 @@ describe("TextEditor", () => {
     readFileMock.mockResolvedValue({ path: "/etc/app.conf", content: "a", writable: true });
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderEditor();
-    const area = await screen.findByLabelText("Contents of app.conf");
-    fireEvent.change(area, { target: { value: "changed" } });
+    const editor = await screen.findByLabelText("Contents of app.conf");
+    replaceEditorText(editor, "changed");
+    await screen.findByLabelText("Unsaved changes");
 
     await userEvent.click(screen.getByRole("button", { name: "Close window" }));
     expect(confirm).toHaveBeenCalledWith("Discard unsaved changes to “app.conf”?");

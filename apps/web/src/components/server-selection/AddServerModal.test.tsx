@@ -14,6 +14,47 @@ beforeEach(() => {
 });
 
 describe("AddServerModal", () => {
+  it.each([false, true])(
+    "keeps the form and action footer scrollable in constrained layouts (editing=%s)",
+    (editing) => {
+      const server: Server | undefined = editing
+        ? {
+            id: "srv-1",
+            name: "Edge Lab",
+            hostname: "edge",
+            address: "203.0.113.10",
+            status: "online",
+            sshPort: 22,
+            username: "deploy",
+            authType: "private_key",
+          }
+        : undefined;
+
+      render(
+        <AddServerModal
+          server={server}
+          contained
+          onClose={() => undefined}
+          onSubmit={() => undefined}
+        />,
+      );
+      const dialog = screen.getByRole("dialog", { name: editing ? "Edit Server" : "Add Server" });
+      const form = screen.getByLabelText("Server Name").closest("form");
+      const scrollBody = form?.firstElementChild;
+      const save = screen.getByRole("button", { name: "Save Server" });
+
+      // jsdom does not perform layout. These assert the flex/overflow contract;
+      // viewport checks must also be performed in a real browser.
+      expect(dialog).toHaveClass("min-h-0");
+      expect(form).toHaveClass("overflow-y-auto");
+      expect(scrollBody).toHaveClass("min-h-24", "overflow-y-auto");
+      expect(form).toContainElement(save);
+      expect(
+        screen.getByLabelText(editing ? "Private Key" : "Password").closest("label")?.parentElement,
+      ).toHaveClass("col-span-full");
+    },
+  );
+
   it("requires name, host, username, and password for a new server", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();

@@ -11,7 +11,13 @@ import {
 } from "react";
 import { APP_META, type AppId, type WindowChrome } from "@/src/data/apps";
 import { getFileType } from "@/src/lib/files/file-type";
-import { desktopBounds, WINDOW_MIN_HEIGHT, WINDOW_MIN_WIDTH } from "@/src/lib/desktop";
+import {
+  desktopBounds,
+  DOCK_RESERVE,
+  TOP_BAR_HEIGHT,
+  WINDOW_MIN_HEIGHT,
+  WINDOW_MIN_WIDTH,
+} from "@/src/lib/desktop";
 
 export type WindowPayload = {
   serverId?: string;
@@ -25,6 +31,8 @@ export type WindowPayload = {
   isDirectory?: boolean;
   infoOnly?: boolean;
 };
+
+type WindowBounds = { x: number; y: number; width: number; height: number };
 
 export type WindowState = {
   id: string;
@@ -40,12 +48,9 @@ export type WindowState = {
   serverId?: string;
   payload?: WindowPayload;
   chrome?: WindowChrome;
-  restoreBounds?: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  };
+  restoreBounds?: WindowBounds;
+  /** Unconstrained user/default geometry, restored when the viewport grows. */
+  serverPreferredBounds?: WindowBounds;
 };
 
 type ManagerState = {
@@ -96,6 +101,22 @@ function fitSize(width: number, height: number) {
   };
 }
 
+// Keep the Servers window entirely in view so the Add/Edit form cannot be clipped
+// by the desktop itself. Other apps retain their existing free-positioning behavior.
+function fitServerBounds({ x, y, width, height }: WindowBounds): WindowBounds {
+  const { width: vw, height: vh } = desktopBounds();
+  const availableWidth = Math.max(1, vw);
+  const availableHeight = Math.max(1, vh - TOP_BAR_HEIGHT - DOCK_RESERVE);
+  const fittedWidth = Math.min(Math.max(WINDOW_MIN_WIDTH, width), availableWidth);
+  const fittedHeight = Math.min(Math.max(WINDOW_MIN_HEIGHT, height), availableHeight);
+  return {
+    x: Math.max(0, Math.min(x, availableWidth - fittedWidth)),
+    y: Math.max(0, Math.min(y, availableHeight - fittedHeight)),
+    width: fittedWidth,
+    height: fittedHeight,
+  };
+}
+
 function maximizedRect() {
   const { width, fullscreenHeight } = desktopBounds();
   return {
@@ -136,15 +157,20 @@ function reducer(state: ManagerState, action: Action): ManagerState {
       const size = fitSize(meta.width, meta.height);
       const cascade = (state.windows.length % 6) * 28;
       const pos = clampPosition(64 + cascade, 20 + cascade, size.width);
+      const serverPreferredBounds =
+        action.app === "servers"
+          ? { x: 64 + cascade, y: 20 + cascade, width: meta.width, height: meta.height }
+          : undefined;
+      const bounds = serverPreferredBounds
+        ? fitServerBounds(serverPreferredBounds)
+        : { ...pos, ...size };
       const zIndex = nextZ(state);
       const windowState: WindowState = {
         id,
         title: windowTitle(action.app, action.payload),
         app: action.app,
-        x: pos.x,
-        y: pos.y,
-        width: size.width,
-        height: size.height,
+        ...bounds,
+        ...(serverPreferredBounds ? { serverPreferredBounds } : {}),
         minimized: false,
         maximized: false,
         zIndex,
@@ -218,7 +244,9 @@ function reducer(state: ManagerState, action: Action): ManagerState {
               maximized: false,
               minimized: false,
               zIndex,
-              ...item.restoreBounds,
+              ...(item.app === "servers"
+                ? fitServerBounds(item.serverPreferredBounds ?? item.restoreBounds)
+                : item.restoreBounds),
               restoreBounds: undefined,
             };
           }
@@ -260,9 +288,16 @@ function reducer(state: ManagerState, action: Action): ManagerState {
     case "move": {
       const pos = clampPosition(action.x, action.y, 80);
       return {
-        windows: state.windows.map((item) =>
-          item.id === action.id && !item.maximized ? { ...item, x: pos.x, y: pos.y } : item,
-        ),
+        windows: state.windows.map((item) => {
+          if (item.id !== action.id || item.maximized) return item;
+          if (item.app !== "servers") return { ...item, ...pos };
+          const serverPreferredBounds = {
+            ...(item.serverPreferredBounds ?? { width: item.width, height: item.height }),
+            x: action.x,
+            y: action.y,
+          };
+          return { ...item, serverPreferredBounds, ...fitServerBounds(serverPreferredBounds) };
+        }),
         zCounter: state.zCounter,
         focusedId: state.focusedId,
       };
@@ -272,9 +307,12 @@ function reducer(state: ManagerState, action: Action): ManagerState {
       const height = Math.max(WINDOW_MIN_HEIGHT, action.height);
       const pos = clampPosition(action.x, action.y, width);
       return {
-        windows: state.windows.map((item) =>
-          item.id === action.id && !item.maximized ? { ...item, ...pos, width, height } : item,
-        ),
+        windows: state.windows.map((item) => {
+          if (item.id !== action.id || item.maximized) return item;
+          if (item.app !== "servers") return { ...item, ...pos, width, height };
+          const serverPreferredBounds = { x: action.x, y: action.y, width, height };
+          return { ...item, serverPreferredBounds, ...fitServerBounds(serverPreferredBounds) };
+        }),
         zCounter: state.zCounter,
         focusedId: state.focusedId,
       };
@@ -283,7 +321,12 @@ function reducer(state: ManagerState, action: Action): ManagerState {
       const max = maximizedRect();
       return {
         ...state,
-        windows: state.windows.map((item) => (item.maximized ? { ...item, ...max } : item)),
+        windows: state.windows.map((item) => {
+          if (item.maximized) return { ...item, ...max };
+          return item.app === "servers"
+            ? { ...item, ...fitServerBounds(item.serverPreferredBounds ?? item) }
+            : item;
+        }),
       };
     }
     default:

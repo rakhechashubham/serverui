@@ -267,13 +267,13 @@ export function AddServerModal({
     <form
       noValidate
       onSubmit={(event) => void submit(event, false)}
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto"
     >
       <div
         className={
           pane
-            ? "min-h-0 flex-1 space-y-4 overflow-y-auto"
-            : "min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4"
+            ? "min-h-24 flex-1 space-y-4 overflow-y-auto"
+            : "min-h-24 flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:px-5"
         }
       >
         <div className="rounded-[12px] border border-[var(--finder-hairline)] bg-[var(--finder-toolbar)] p-3">
@@ -335,7 +335,7 @@ export function AddServerModal({
             )}
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-x-4 gap-y-4">
           <Field label="Server Name" error={visibleErrors.name} errorId={ids("name").error}>
             <input
               ref={firstField}
@@ -386,7 +386,7 @@ export function AddServerModal({
               spellCheck={false}
             />
           </Field>
-          <fieldset className="col-span-2">
+          <fieldset className="col-span-full min-w-0">
             <legend className="sui-finder-muted mb-1.5 block text-[11px] font-medium uppercase tracking-[0.14em]">
               Authentication
             </legend>
@@ -410,7 +410,7 @@ export function AddServerModal({
 
           {auth === "password" ? (
             <Field
-              className="col-span-2"
+              className="col-span-full"
               label="Password"
               error={visibleErrors.secret}
               errorId={ids("secret").error}
@@ -427,7 +427,7 @@ export function AddServerModal({
             </Field>
           ) : (
             <Field
-              className="col-span-2"
+              className="col-span-full"
               label="Private Key"
               error={visibleErrors.secret}
               errorId={ids("secret").error}
@@ -455,7 +455,7 @@ export function AddServerModal({
         className={`shrink-0 space-y-2 ${
           pane
             ? "border-t border-[var(--finder-hairline)] bg-[var(--finder-content)] pt-3"
-            : "border-t border-[var(--finder-hairline)] px-4 py-3.5"
+            : "border-t border-[var(--finder-hairline)] px-3 py-3 sm:px-4 sm:py-3.5"
         }`}
       >
         {attempt && errorCount ? (
@@ -496,7 +496,7 @@ export function AddServerModal({
             <testUi.Icon aria-hidden className={`size-3.5${spin}`} />
             {visibleTest?.status === "testing" ? "Testing…" : "Test Connection"}
           </button>
-          <div className="ml-auto flex flex-wrap justify-end gap-2">
+          <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-2">
             <button
               type="button"
               onClick={onClose}
@@ -545,8 +545,8 @@ export function AddServerModal({
 
   return (
     <div
-      className={`animate-overlay-in inset-0 flex items-start justify-center bg-black/40 p-4 backdrop-blur-[2px] ${
-        contained ? "absolute z-[30] pt-6" : "fixed z-[80] pt-[12vh]"
+      className={`animate-overlay-in inset-0 flex min-h-0 items-start justify-center overflow-y-auto bg-black/40 p-3 backdrop-blur-[2px] sm:p-4 ${
+        contained ? "absolute z-[30] pt-3 sm:pt-6" : "fixed z-[80] pt-[clamp(0.75rem,6vh,3rem)]"
       }`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
@@ -556,7 +556,7 @@ export function AddServerModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="sui-finder animate-sheet-in flex max-h-[min(720px,100%)] w-full max-w-[640px] flex-col overflow-hidden rounded-[12px] border border-[var(--finder-hairline)] bg-[var(--finder-toolbar)] shadow-[0_24px_80px_rgba(0,0,0,0.28)]"
+        className="sui-finder animate-sheet-in flex max-h-[min(720px,100%)] min-h-0 w-full max-w-[640px] flex-col overflow-hidden rounded-[12px] border border-[var(--finder-hairline)] bg-[var(--finder-toolbar)] shadow-[0_24px_80px_rgba(0,0,0,0.28)]"
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--finder-hairline)] px-4 py-3">
           <h2 id={titleId} className="text-[15px] font-semibold">
@@ -592,7 +592,7 @@ function AuthChoice({
       onClick={onSelect}
       aria-pressed={selected}
       data-active={selected}
-      className="sui-finder-segment-button flex-1 rounded-[6px] px-3 py-1.5 text-[13px] font-medium transition"
+      className="sui-finder-segment-button min-w-0 flex-1 rounded-[6px] px-3 py-1.5 text-[13px] font-medium transition"
     >
       {label}
     </button>
@@ -615,7 +615,7 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <div className={className}>
+    <div className={`min-w-0 ${className ?? ""}`}>
       <label className="block">
         <span className="sui-finder-muted mb-1.5 block text-[11px] font-medium uppercase tracking-[0.14em]">
           {label}

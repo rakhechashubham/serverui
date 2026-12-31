@@ -100,6 +100,10 @@ describe("ServerManager", () => {
     );
     expect(screen.getByRole("heading", { name: "New Server" })).toBeInTheDocument();
     expect(screen.getByLabelText("Server Name")).toBeInTheDocument();
+    // CSS container queries preserve the desktop pane and hide the sidebar only when constrained.
+    expect(screen.getByRole("listbox", { name: "Servers" }).closest("aside")).toHaveClass(
+      "@max-[640px]:hidden",
+    );
 
     await user.type(screen.getByLabelText("Server Name"), "Edge Lab");
     expect(screen.getByRole("option", { name: /Edge Lab/ })).toHaveAttribute(
@@ -136,6 +140,9 @@ describe("ServerManager", () => {
       "true",
     );
     expect(screen.getByLabelText("Server Name")).toHaveValue("Homelab");
+    expect(screen.getByRole("listbox", { name: "Servers" }).closest("aside")).toHaveClass(
+      "@max-[640px]:hidden",
+    );
     expect(screen.getByRole("button", { name: "Choose Image" })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Server" })).toHaveAttribute("aria-checked", "true");
     expect(

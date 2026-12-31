@@ -268,8 +268,10 @@ export function ServerManager({ actions }: { actions: ServerWindowActions }) {
     : [];
 
   return (
-    <div className="sui-finder relative flex h-full min-h-0 overflow-hidden">
-      <aside className="sui-finder-sidebar flex w-[248px] shrink-0 flex-col select-none">
+    <div className="sui-finder @container relative flex h-full min-h-0 overflow-hidden">
+      <aside
+        className={`sui-finder-sidebar flex w-[248px] max-w-[45%] shrink-0 flex-col select-none ${adding || editing ? "@max-[640px]:hidden" : ""}`}
+      >
         <div className="flex h-[52px] shrink-0 items-center gap-2.5 px-3.5" {...titlebar}>
           <TitlebarTrafficLights />
           <BrandMark size={22} alt="" />
@@ -412,6 +414,11 @@ export function ServerManager({ actions }: { actions: ServerWindowActions }) {
           className="sui-finder-toolbar flex h-[52px] shrink-0 items-center gap-2 px-4"
           {...titlebar}
         >
+          {adding || editing ? (
+            <div className="hidden shrink-0 @max-[640px]:flex">
+              <TitlebarTrafficLights />
+            </div>
+          ) : null}
           <h3 className="min-w-0 flex-1 truncate text-[14px] font-semibold">
             {adding || editing
               ? draftName.trim() || (editing ? editing.name : "New Server")
@@ -440,8 +447,10 @@ export function ServerManager({ actions }: { actions: ServerWindowActions }) {
         </div>
 
         <div
-          className={`min-h-0 flex-1 p-5 ${
-            adding || editing ? "flex flex-col overflow-hidden" : "overflow-auto"
+          className={`min-h-0 flex-1 ${
+            adding || editing
+              ? "flex flex-col overflow-hidden p-3 @min-[640px]:p-5"
+              : "overflow-auto p-5"
           }`}
         >
           {adding || editing ? (

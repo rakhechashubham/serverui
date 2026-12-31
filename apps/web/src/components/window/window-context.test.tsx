@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   WindowManagerProvider,
   createWindowId,
@@ -59,5 +59,60 @@ describe("server-scoped windows", () => {
 
     expect(screen.getByText("files:prod:prod")).toBeInTheDocument();
     expect(screen.getByText("files:home:home")).toBeInTheDocument();
+  });
+
+  it("keeps the Servers window inside narrow and short viewports when opened or resized", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("innerWidth", 393);
+    vi.stubGlobal("innerHeight", 852);
+    function Harness() {
+      const { windows, openWindow, updateWindowPosition, updateWindowSize } = useWindowManager();
+      const item = windows.find((win) => win.app === "servers");
+      return (
+        <>
+          <button onClick={() => openWindow("servers")}>Open Servers</button>
+          <button onClick={() => item && updateWindowPosition(item.id, 900, 900)}>Move</button>
+          <button onClick={() => item && updateWindowSize(item.id, 1000, 900, -20, -20)}>
+            Resize
+          </button>
+          <output aria-label="Window bounds">
+            {item && [item.x, item.y, item.width, item.height].join(",")}
+          </output>
+        </>
+      );
+    }
+    const { unmount } = render(
+      <WindowManagerProvider>
+        <Harness />
+      </WindowManagerProvider>,
+    );
+    const bounds = () => screen.getByLabelText("Window bounds").textContent!.split(",").map(Number);
+    const expectInside = (width: number, height: number) => {
+      const [x, y, w, h] = bounds();
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(x + w).toBeLessThanOrEqual(width);
+      expect(y + h).toBeLessThanOrEqual(height - 32 - 108);
+    };
+    try {
+      await user.click(screen.getByRole("button", { name: "Open Servers" }));
+      expectInside(393, 852);
+      await user.click(screen.getByRole("button", { name: "Move" }));
+      expectInside(393, 852);
+      await user.click(screen.getByRole("button", { name: "Resize" }));
+      expectInside(393, 852);
+      vi.stubGlobal("innerWidth", 852);
+      vi.stubGlobal("innerHeight", 393);
+      act(() => window.dispatchEvent(new Event("resize")));
+      expectInside(852, 393);
+      vi.stubGlobal("innerWidth", 1440);
+      vi.stubGlobal("innerHeight", 1100);
+      act(() => window.dispatchEvent(new Event("resize")));
+      expectInside(1440, 1100);
+      expect(bounds().slice(2)).toEqual([1000, 900]);
+    } finally {
+      unmount();
+      vi.unstubAllGlobals();
+    }
   });
 });
